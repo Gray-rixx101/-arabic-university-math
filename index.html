@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yVJWap7IHYXu4nTxcMXt5BnksakjcjB0k7EdWeesJNM='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src https://generativelanguage.googleapis.com; worker-src 'self'; child-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WTl00CLAUhsI3Qi3cVFuNMLONSRBtOR1E+afQNpojMA='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src https://generativelanguage.googleapis.com; worker-src 'self'; child-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="مدرّب عربي للإلقاء والصوت والسوالف: برنامج ساعتين، واستوديو يرسم نبرتك وقوة صوتك، ومختبر تقليد أي صوت، ومحادثات مع مدرّب ذكي.">
@@ -1213,7 +1213,8 @@ const Key = {
   remembered() { try { return !!localStorage.getItem('fasaha.gkey'); } catch { return false; } },
   set(k, remember) { this.clear(); try { (remember ? localStorage : sessionStorage).setItem('fasaha.gkey', k); } catch {} Bus.emit('ai'); },
   clear() { try { localStorage.removeItem('fasaha.gkey'); sessionStorage.removeItem('fasaha.gkey'); } catch {} Bus.emit('ai'); },
-  looksValid: k => /^[A-Za-z0-9_\-]{30,80}$/.test(k)
+  // Google issues both the classic keys (AIza…) and the newer Auth keys (AQ.…); only reject what cannot be a key and let Google judge the rest
+  looksValid: k => /^[A-Za-z0-9._~+\/=\-]{20,400}$/.test(k)
 };
 
 /* ---- drafts ---- */
@@ -1947,7 +1948,7 @@ const GEM_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const GEM_TEXT_FALLBACK = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-flash-lite-latest'];
 const GEM_TTS_MODELS = [['gemini-3.8-flash-tts', 'أعلى جودة للصوت'], ['gemini-3.8-flash-lite-tts', 'أسرع وأوفر']];
 /* errors after which another model may still answer */
-const AI_SWITCH = ['no_model', 'quota', 'server', 'empty', 'forbidden', 'http', 'bad_request'];
+const AI_SWITCH = ['no_model', 'quota', 'server', 'empty', 'forbidden', 'http', 'bad_request', 'key_type']; // key_type: Google also answers retired models this way for AQ. keys
 /* errors after which another route to the same model cannot help */
 const AI_STOP = ['no_key', 'bad_key', 'key_expired', 'referrer', 'disabled', 'api_blocked', 'region', 'billing', 'cancelled', 'timeout', 'quota'];
 /* the 30 prebuilt voices from Google's docs, with their documented character */
@@ -1991,6 +1992,7 @@ const Gemini = {
     const e = (d && d.error) || {}, msg = String(e.message || ''), all = msg + ' ' + JSON.stringify(e.details || '') + ' ' + String(e.status || '');
     let code = 'http';
     if (/API_KEY_EXPIRED|key expired/i.test(all)) code = 'key_expired';
+    else if (status === 401 && /ACCESS_TOKEN_TYPE_UNSUPPORTED/.test(all) && /^AQ\./.test(Key.get())) code = 'key_type'; // a new-style key (AQ.…) Google would not accept
     else if ((status === 400 && /API_KEY_INVALID|API key not valid|API_KEY/i.test(all)) || status === 401) code = 'bad_key';
     else if (status === 403) code = /referer|referrer/i.test(all) ? 'referrer' : /API_KEY_SERVICE_BLOCKED|are blocked/i.test(all) ? 'api_blocked' : /SERVICE_DISABLED|has not been used|is disabled|not enabled/i.test(all) ? 'disabled' : /location|region|country/i.test(all) ? 'region' : 'forbidden';
     else if (status === 404) code = 'no_model';
@@ -2123,11 +2125,13 @@ const Gemini = {
   },
   /* the settings test: is the key accepted, and does the coach really answer? */
   async test(signal) {
-    const ms = await this.listModels(signal);
+    // an AQ. key that may not list models can still generate: only give up once generating fails too
+    let ms = null, listErr = null;
+    try { ms = await this.listModels(signal); } catch (e) { if (e.code !== 'key_type') throw e; listErr = e; }
     let reply = '', err = null;
     try { reply = await this.text({ prompt: 'هذا اختبار اتصال. أجب بكلمة واحدة فقط: جاهز', signal }); }
-    catch (e) { if (e.code === 'cancelled') throw e; err = e; }
-    return { n: ms.length, text: this.lastModel || this.textModel(), tts: this.ttsModel(), reply: reply.replace(/\s+/g, ' ').slice(0, 40), err };
+    catch (e) { if (e.code === 'cancelled' || listErr) throw e; err = e; }
+    return { n: ms ? ms.length : 0, text: this.lastModel || this.textModel(), tts: this.ttsModel(), reply: reply.replace(/\s+/g, ' ').slice(0, 40), err };
   }
 };
 
@@ -2211,7 +2215,8 @@ const AI = {
     const msg = ({
       no_key: 'أضف مفتاح Gemini من الإعدادات أولًا.',
       no_ai: 'المدرّب الذكي غير مفعّل بعد. أضف مفتاح Gemini من الإعدادات (دقيقة واحدة).',
-      bad_key: 'المفتاح غير صحيح. انسخه من Google AI Studio كما هو، ثم الصقه من جديد.',
+      bad_key: 'رفض Google المفتاح: غير صحيح أو أُوقف. أنشئ مفتاحًا جديدًا من Google AI Studio وانسخه كاملًا كما هو، ثم الصقه هنا.',
+      key_type: 'رفض Google هذا المفتاح (النوع الجديد الذي يبدأ بـ AQ.). تأكد أنك نسخته كاملًا وأنه لم يُحذف. وإن تكرر: أنشئ في Google AI Studio مشروعًا جديدًا ومفتاحًا جديدًا فيه، وإن كنت وضعت للمفتاح قيودًا في Google Cloud فجرّبه بلا قيود.',
       key_expired: 'انتهت صلاحية هذا المفتاح. أنشئ مفتاحًا جديدًا من Google AI Studio ثم الصقه هنا.',
       referrer: 'المفتاح مقيّد بمواقع لا تشمل عنوان هذا التطبيق. أضف عنوانه في قيود المفتاح.',
       api_blocked: 'المفتاح مقيّد بواجهات لا تشمل Gemini. افتح قيود المفتاح وأضف Generative Language API.',
@@ -2503,7 +2508,7 @@ function buildShell() {
   rail.replaceChildren(
     h('div.brand', null, logoSvg(38), h('div', null, h('b', { text: 'فصاحة' }), h('small', { text: 'مدرّبك في الإلقاء والحديث' }))),
     ...NAV.map(n => navLink(n, 'rail')), h('hr'), ...MORE.map(n => navLink(n, 'rail')),
-    h('div.foot', null, h('span', { id: 'railAi' }), h('span', { text: 'نسخة ٤٫١ · يحفظ تقدّمك تلقائيًا' }))
+    h('div.foot', null, h('span', { id: 'railAi' }), h('span', { text: 'نسخة ٤٫٢ · يحفظ تقدّمك تلقائيًا' }))
   );
   $('#backBtn').replaceChildren(icon('back')); $('#backBtn').onclick = goBack;
   $('#moreBtn').replaceChildren(icon('more')); $('#moreBtn').onclick = openMore;
@@ -3823,12 +3828,12 @@ screen('prefs', {
         return;
       }
       const has = !!Key.get(), k = Key.get();
-      const inp = h('input', { type: 'password', 'aria-label': 'مفتاح Gemini', placeholder: 'AIza…', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', dir: 'ltr', inputmode: 'text' });
+      const inp = h('input', { type: 'password', 'aria-label': 'مفتاح Gemini', placeholder: 'AQ.… / AIza…', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', dir: 'ltr', inputmode: 'text' });
       const eye = iconBtn('eye', 'أظهر المفتاح', () => { inp.type = inp.type === 'password' ? 'text' : 'password'; });
       const rem = h('input', { type: 'checkbox', checked: has ? (Key.remembered() ? true : null) : true });
       const saveB = btn('', 'key', has ? 'استبدل المفتاح وجرّبه' : 'احفظ المفتاح وجرّبه', async () => {
         // copying on an Arabic keyboard can add invisible direction marks or quotes around the key
-        const key = inp.value.replace(/[\s\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/^["'«»]+|["'«»]+$/g, '');
+        const key = inp.value.replace(/[\s\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/^["'«»]+|["'«»]+$/g, '').replace(/^(?:GEMINI_|GOOGLE_)?API_KEY[=:]/i, '');
         if (!Key.looksValid(key)) { st.textContent = 'هذا لا يشبه مفتاح Gemini. انسخه كاملًا من Google AI Studio.'; st.classList.add('err'); return; }
         Key.set(key, rem.checked); inp.value = ''; await testKey();
       });
@@ -3837,9 +3842,9 @@ screen('prefs', {
       aiBox.append(h('div.card.stack', null,
         h('div.between.row', null, h('b', { text: 'مفتاح Gemini الخاص بك' }), aiChip(true)),
         has ? h('p.keyinfo', null, icon('key'), h('span', { dir: 'ltr', text: '••••••••' + k.slice(-4) }), h('span.note', { text: Key.remembered() ? 'محفوظ على هذا الجهاز' : 'لهذه الجلسة فقط' })) : null,
-        h('ol.howto', null, h('li', null, 'افتح ', h('a.link', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener noreferrer' }, 'Google AI Studio'), ' وسجّل الدخول بحساب Google.'), h('li', { text: 'اضغط «Create API key» ثم انسخ المفتاح.' }), h('li', { text: 'الصقه هنا واضغط «احفظ وجرّب». الاستعمال المجاني يكفي للتدريب اليومي في حدوده.' }),
+        h('ol.howto', null, h('li', null, 'افتح ', h('a.link', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener noreferrer' }, 'Google AI Studio'), ' وسجّل الدخول بحساب Google.'), h('li', { text: 'اضغط «Create API key» ثم انسخ المفتاح كاملًا (الجديد يبدأ بـ AQ. والقديم بـ AIza، وكلاهما يعمل هنا).' }), h('li', { text: 'الصقه هنا واضغط «احفظ وجرّب». الاستعمال المجاني يكفي للتدريب اليومي في حدوده.' }),
           h('li', { text: 'على آيباد: إن ثبّتّ التطبيق على الشاشة الرئيسية فأضف المفتاح من داخل التطبيق المثبّت نفسه، فهو لا يشارك Safari بياناته.' })),
-        h('span.lbl', { text: 'الصق المفتاح هنا (يبدأ عادةً بـ AIza)' }), h('div.keyrow', null, inp, eye), h('label.toggle', null, rem, 'احفظه على هذا الجهاز (وإلا يُنسى عند إغلاق التطبيق)'),
+        h('span.lbl', { text: 'الصق المفتاح هنا كما نسخته (يبدأ بـ AQ. أو AIza)' }), h('div.keyrow', null, inp, eye), h('label.toggle', null, rem, 'احفظه على هذا الجهاز (وإلا يُنسى عند إغلاق التطبيق)'),
         h('div.row', null, saveB, has ? testB : null, has ? delB : null), st,
         h('details.more', null, h('summary', { text: 'الأمان والخصوصية' }), h('ul.howto', null,
           h('li', { text: 'يبقى المفتاح على جهازك فقط، ويُرسل مباشرة إلى خوادم Google، ولا يدخل في النسخ الاحتياطية.' }),
@@ -3863,7 +3868,7 @@ screen('prefs', {
         if (e.code === 'cancelled') return;
         st.replaceChildren(...[h('span', { text: AI.errText(e) }), detail(e)].filter(Boolean)); st.classList.add('err');
         // a key Google rejects outright is never kept, so the app does not act as if the coach were on
-        if (e.code === 'bad_key' || e.code === 'key_expired') { Key.clear(); store.del('fasaha.gmodels'); Gemini.models = null; drawAiKeepStatus(); }
+        if (['bad_key', 'key_expired', 'key_type'].includes(e.code)) { Key.clear(); store.del('fasaha.gmodels'); Gemini.models = null; drawAiKeepStatus(); }
       }
     }
     function drawAiKeepStatus() { const kids = [...st.childNodes], c = st.className; drawAi(); st.replaceChildren(...kids); st.className = c; }
