@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WTl00CLAUhsI3Qi3cVFuNMLONSRBtOR1E+afQNpojMA='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src https://generativelanguage.googleapis.com; worker-src 'self'; child-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-KOa1yHbZfoLXTKH9kwxuD3hLQL+zZlvP7xdrk5NE73U='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src https://generativelanguage.googleapis.com; worker-src 'self'; child-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="مدرّب عربي للإلقاء والصوت والسوالف: برنامج ساعتين، واستوديو يرسم نبرتك وقوة صوتك، ومختبر تقليد أي صوت، ومحادثات مع مدرّب ذكي.">
@@ -1211,7 +1211,7 @@ function applyTheme() { const r = document.documentElement; if (hasClaude) retur
 const Key = {
   get() { try { return localStorage.getItem('fasaha.gkey') || sessionStorage.getItem('fasaha.gkey') || ''; } catch { return ''; } },
   remembered() { try { return !!localStorage.getItem('fasaha.gkey'); } catch { return false; } },
-  set(k, remember) { this.clear(); try { (remember ? localStorage : sessionStorage).setItem('fasaha.gkey', k); } catch {} Bus.emit('ai'); },
+  set(k, remember) { this.clear(); store.del('fasaha.gavoid'); try { (remember ? localStorage : sessionStorage).setItem('fasaha.gkey', k); } catch {} Bus.emit('ai'); },
   clear() { try { localStorage.removeItem('fasaha.gkey'); sessionStorage.removeItem('fasaha.gkey'); } catch {} Bus.emit('ai'); },
   // Google issues both the classic keys (AIza…) and the newer Auth keys (AQ.…); only reject what cannot be a key and let Google judge the rest
   looksValid: k => /^[A-Za-z0-9._~+\/=\-]{20,400}$/.test(k)
@@ -1945,7 +1945,7 @@ class AIError extends Error { constructor(code, msg, status) { super(msg || code
 const wait = (ms, signal) => new Promise((res, rej) => { const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new AIError('cancelled')); }, { once: true }); });
 
 const GEM_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const GEM_TEXT_FALLBACK = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-flash-lite-latest'];
+const GEM_TEXT_FALLBACK = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash-lite'];
 const GEM_TTS_MODELS = [['gemini-3.8-flash-tts', 'أعلى جودة للصوت'], ['gemini-3.8-flash-lite-tts', 'أسرع وأوفر']];
 /* errors after which another model may still answer */
 const AI_SWITCH = ['no_model', 'quota', 'server', 'empty', 'forbidden', 'http', 'bad_request', 'key_type']; // key_type: Google also answers retired models this way for AQ. keys
@@ -2004,7 +2004,19 @@ const Gemini = {
     else if (status >= 500) code = 'server';
     return new AIError(code, msg.slice(0, 300), status);
   },
-  async retry(fn, signal) { try { return await fn(); } catch (e) { if (e.code !== 'server' && e.code !== 'network') throw e; await wait(e.code === 'network' ? 800 : 1500, signal); return fn(); } },
+  async retry(fn, signal) { try { return await fn(); } catch (e) { if (e.code !== 'network' && (e.code !== 'server' || e.status === 503)) throw e; await wait(e.code === 'network' ? 800 : 1500, signal); return fn(); } }, // 503 = model busy: switch model instead of waiting
+  /* models Google just turned away: busy ones go to the back of the line for 10 minutes, retired ones are skipped for a week */
+  avoidMark(model, e) {
+    const gone = e.code === 'no_model', ttl = gone ? 7 * 864e5 : (e.code === 'server' && e.status === 503) || e.code === 'quota' ? 10 * 6e4 : 0;
+    if (!ttl || !model) return;
+    const now = Date.now(), m = store.get('fasaha.gavoid', {}) || {}, out = {};
+    for (const k in m) if (m[k] && m[k].u > now) out[k] = m[k];
+    out[model] = { u: now + ttl, gone }; store.set('fasaha.gavoid', out);
+  },
+  avoidOrder(list) {
+    const m = store.get('fasaha.gavoid', {}) || {}, now = Date.now(), st = id => { const x = m[id]; return x && x.u > now ? (x.gone ? 2 : 1) : 0; };
+    return list.filter(id => st(id) < 2).sort((a, b) => st(a) - st(b)); // sort is stable, so the preferred order holds within each group
+  },
   abortAll() { this.live.forEach(ac => { try { ac.abort(); } catch {} }); this.live.clear(); },
 
   /* ---- models ---- */
@@ -2030,16 +2042,21 @@ const Gemini = {
   /* the chosen model first, then other models that may still answer (each has its own free quota) */
   textCandidates() {
     const ids = this.knownIds(), first = this.textModel();
-    if (!ids.length) return [...new Set([first, ...GEM_TEXT_FALLBACK])].slice(0, 4);
-    const tm = this.textModels(), flash = tm.filter(id => /flash/.test(id) && !/lite/.test(id)).sort(byVer), lite = tm.filter(id => /flash-lite/.test(id)).sort(byVer);
-    return [...new Set([first, 'gemini-flash-latest', ...flash, 'gemini-flash-lite-latest', ...lite].filter(id => id === first || ids.includes(id)))].slice(0, 4);
+    let list = [first, ...GEM_TEXT_FALLBACK];
+    if (ids.length) {
+      const tm = this.textModels(), flash = tm.filter(id => /flash/.test(id) && !/lite/.test(id)).sort(byVer), lite = tm.filter(id => /flash-lite/.test(id)).sort(byVer), mix = [];
+      // when Google is busy the newest flash models are usually busy together, so the tries alternate with the lighter models
+      for (let i = 0; i < Math.max(flash.length, lite.length); i++) mix.push(flash[i], lite[i]);
+      list = [first, 'gemini-flash-latest', 'gemini-flash-lite-latest', ...mix].filter(id => id && (id === first || ids.includes(id)));
+    }
+    return this.avoidOrder([...new Set(list)]).slice(0, 8);
   },
   ttsModel() {
     if (Prefs.gTtsModel && Prefs.gTtsModel !== 'auto') return Prefs.gTtsModel;
     const ids = this.knownIds().filter(id => /tts/.test(id) && !/lite/.test(id)).sort(byVer);
     return ids[0] || GEM_TTS_MODELS[0][0];
   },
-  ttsCandidates() { const ids = this.ttsModels(); return [...new Set([this.ttsModel(), ...ids.filter(id => /lite/.test(id)), ...ids])].slice(0, 2); },
+  ttsCandidates() { const ids = this.ttsModels().sort(byVer); return this.avoidOrder([...new Set([this.ttsModel(), ...ids.filter(id => /lite/.test(id)), ...ids])]).slice(0, 3); },
 
   /* ---- text / JSON (generateContent) ---- */
   textOf(d) {
@@ -2076,10 +2093,11 @@ const Gemini = {
     return out;
   },
   async text(opts) {
-    let last = null, bad = 0;
+    let last = null, bad = 0; const t0 = Date.now();
     for (const model of this.textCandidates()) {
+      if (last && Date.now() - t0 > 45000) break; // do not keep the learner waiting on a service that is down
       try { return await this.gen(model, opts); }
-      catch (e) { last = e; if (!AI_SWITCH.includes(e.code) || (e.code === 'bad_request' && ++bad > 1)) throw e; }
+      catch (e) { last = e; this.avoidMark(model, e); if (!AI_SWITCH.includes(e.code) || (e.code === 'bad_request' && ++bad > 1)) throw e; }
     }
     throw last || new AIError('empty');
   },
@@ -2119,7 +2137,7 @@ const Gemini = {
         const bytes = b64ToBytes(a.data);
         if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return new Blob([bytes], { type: 'audio/wav' }); // already WAV (RIFF)
         return pcm16ToWav(bytes, +((a.mime.match(/rate=(\d+)/) || [])[1]) || 24000);
-      } catch (e) { last = e; if (!AI_SWITCH.includes(e.code)) throw e; }
+      } catch (e) { last = e; this.avoidMark(model, e); if (!AI_SWITCH.includes(e.code)) throw e; }
     }
     throw last || new AIError('empty');
   },
@@ -2131,7 +2149,7 @@ const Gemini = {
     let reply = '', err = null;
     try { reply = await this.text({ prompt: 'هذا اختبار اتصال. أجب بكلمة واحدة فقط: جاهز', signal }); }
     catch (e) { if (e.code === 'cancelled' || listErr) throw e; err = e; }
-    return { n: ms ? ms.length : 0, text: this.lastModel || this.textModel(), tts: this.ttsModel(), reply: reply.replace(/\s+/g, ' ').slice(0, 40), err };
+    return { n: ms ? ms.length : 0, main: this.textModel(), text: this.lastModel || this.textModel(), tts: this.ttsModel(), reply: reply.replace(/\s+/g, ' ').slice(0, 40), err };
   }
 };
 
@@ -2229,7 +2247,7 @@ const AI = {
       too_large: 'التسجيل طويل جدًا للإرسال. سجّل مقطعًا أقصر.',
       bad_request: 'رفضت الخدمة الطلب. أعد المحاولة أو اختر نموذجًا آخر من الإعدادات.',
       blocked: 'امتنعت الخدمة عن الرد على هذا المحتوى. غيّر الصياغة ثم أعد المحاولة.',
-      server: 'خوادم Gemini مشغولة الآن. أعد المحاولة بعد قليل.',
+      server: 'نماذج Gemini مزدحمة الآن عند Google، وهذا ضغط مؤقت من جهتهم. انتظر دقيقة ثم أعد المحاولة.',
       http: 'تعذّر الوصول إلى خدمة Gemini الآن. أعد المحاولة بعد قليل.',
       network: 'تعذّر الاتصال بخدمة Gemini. تأكد من الإنترنت، وإن كان لديك مانع إعلانات أو VPN فجرّب إيقافه.',
       timeout: 'تأخّر الرد كثيرًا. أعد المحاولة.',
@@ -2508,7 +2526,7 @@ function buildShell() {
   rail.replaceChildren(
     h('div.brand', null, logoSvg(38), h('div', null, h('b', { text: 'فصاحة' }), h('small', { text: 'مدرّبك في الإلقاء والحديث' }))),
     ...NAV.map(n => navLink(n, 'rail')), h('hr'), ...MORE.map(n => navLink(n, 'rail')),
-    h('div.foot', null, h('span', { id: 'railAi' }), h('span', { text: 'نسخة ٤٫٢ · يحفظ تقدّمك تلقائيًا' }))
+    h('div.foot', null, h('span', { id: 'railAi' }), h('span', { text: 'نسخة ٤٫٣ · يحفظ تقدّمك تلقائيًا' }))
   );
   $('#backBtn').replaceChildren(icon('back')); $('#backBtn').onclick = goBack;
   $('#moreBtn').replaceChildren(icon('more')); $('#moreBtn').onclick = openMore;
@@ -3862,7 +3880,7 @@ screen('prefs', {
         if (r.err) { // the key is fine, but generating failed: show exactly why
           st.replaceChildren(...[h('span', { text: `المفتاح مقبول ✓ (${nf(r.n)} ${r.n >= 3 && r.n <= 10 ? 'نماذج' : 'نموذجًا'})، لكن المدرّب لم يردّ: ${AI.errText(r.err)}` }), detail(r.err)].filter(Boolean));
           st.classList.add('err');
-        } else st.textContent = `يعمل ✓ · ردّ المدرّب: «${r.reply || '...'}» · النموذج: ${r.text} · الصوت: ${r.tts}`;
+        } else st.textContent = `يعمل ✓ · ردّ المدرّب: «${r.reply || '...'}» · النموذج: ${r.text}${r.main && r.text !== r.main ? ' (الأساسي مزدحم الآن عند Google، فردّ هذا بدلًا منه)' : ''} · الصوت: ${r.tts}`;
         Bus.emit('ai'); drawAiKeepStatus();
       } catch (e) {
         if (e.code === 'cancelled') return;
