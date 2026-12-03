@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K4X30M9CNDxZ1vlru1U/DvtpKKJWzLIMyl0gB2EklI0='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src https://generativelanguage.googleapis.com; worker-src 'self'; child-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yVJWap7IHYXu4nTxcMXt5BnksakjcjB0k7EdWeesJNM='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src https://generativelanguage.googleapis.com; worker-src 'self'; child-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="مدرّب عربي للإلقاء والصوت والسوالف: برنامج ساعتين، واستوديو يرسم نبرتك وقوة صوتك، ومختبر تقليد أي صوت، ومحادثات مع مدرّب ذكي.">
@@ -558,6 +558,7 @@ input[type=checkbox]{accent-color:var(--ink);width:20px;height:20px}
 .heat{grid-template-columns:repeat(14,minmax(0,34px));justify-content:start}
 .tarow{flex-wrap:nowrap;align-items:flex-start}
 .tarow textarea{flex:1;min-width:0}
+.errdetail{display:block;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);word-break:break-word;-webkit-user-select:text;user-select:text}
 
 </style>
 <div class="app">
@@ -1933,16 +1934,22 @@ const IDB = {
 };
 
 /* ================= AI layer =================
-   Standalone app: Google Gemini with the user's own key (Interactions API, the
-   current recommended interface; the legacy generateContent API is kept only as
-   a fallback). Inside claude.ai: the `sample` capability (text only).
+   Standalone app: Google Gemini with the user's own key.
+   Text and listening use generateContent: fully supported by Google, and Google checks
+   its request shape before anything else, so its behaviour from a browser is predictable.
+   Model voices try the Interactions API first (it takes a delivery style), then
+   generateContent. Inside claude.ai: the `sample` capability (text only).
    The key lives on this device only and is sent only to generativelanguage.googleapis.com. */
-class AIError extends Error { constructor(code, msg, status) { super(msg || code); this.code = code; this.status = status || 0; } }
+class AIError extends Error { constructor(code, msg, status) { super(msg || code); this.code = code; this.status = status || 0; this.detail = msg || ''; } }
 const wait = (ms, signal) => new Promise((res, rej) => { const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); rej(new AIError('cancelled')); }, { once: true }); });
 
 const GEM_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const GEM_TEXT_FALLBACK = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash'];
+const GEM_TEXT_FALLBACK = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-flash-lite-latest'];
 const GEM_TTS_MODELS = [['gemini-3.8-flash-tts', 'أعلى جودة للصوت'], ['gemini-3.8-flash-lite-tts', 'أسرع وأوفر']];
+/* errors after which another model may still answer */
+const AI_SWITCH = ['no_model', 'quota', 'server', 'empty', 'forbidden', 'http', 'bad_request'];
+/* errors after which another route to the same model cannot help */
+const AI_STOP = ['no_key', 'bad_key', 'key_expired', 'referrer', 'disabled', 'api_blocked', 'region', 'billing', 'cancelled', 'timeout', 'quota'];
 /* the 30 prebuilt voices from Google's docs, with their documented character */
 const GEM_VOICES = [['Charon', 'إخباري رصين'], ['Orus', 'حازم'], ['Kore', 'حازم'], ['Alnilam', 'حازم'], ['Iapetus', 'واضح'], ['Erinome', 'واضح'], ['Sadaltager', 'عارف'], ['Rasalgethi', 'إخباري'], ['Gacrux', 'ناضج'], ['Schedar', 'متّزن'], ['Algieba', 'ناعم'], ['Despina', 'ناعم'], ['Sulafat', 'دافئ'], ['Achird', 'ودود'], ['Vindemiatrix', 'لطيف'], ['Achernar', 'ليّن'], ['Umbriel', 'هادئ'], ['Callirrhoe', 'هادئ'], ['Algenib', 'أجشّ'], ['Enceladus', 'هامس'], ['Zubenelgenubi', 'عفوي'], ['Aoede', 'منساب'], ['Puck', 'مرح'], ['Laomedeia', 'مرح'], ['Sadachbia', 'حيوي'], ['Fenrir', 'متحمّس'], ['Zephyr', 'مشرق'], ['Autonoe', 'مشرق'], ['Leda', 'شبابي'], ['Pulcherrima', 'جريء']];
 /* delivery styles for model readings (speech_metadata.style) */
@@ -1957,9 +1964,10 @@ const TTS_STYLES = {
 const cyrb = s => { let h1 = 0xdeadbeef, h2 = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); } h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909); h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909); return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36); };
 const apiSchema = sc => JSON.parse(JSON.stringify(sc, (k, v) => k.startsWith('x_') ? undefined : v));
 const verOf = id => parseFloat((String(id).match(/gemini-(\d+(?:\.\d+)?)/) || [])[1]) || 0;
+const byVer = (a, b) => verOf(b) - verOf(a) || (/preview|exp/.test(a) - /preview|exp/.test(b));
 
 const Gemini = {
-  models: null, live: new Set(), noThink: false,
+  models: null, live: new Set(), caps: {}, lastModel: '', noInteract: false,
   async req(path, body, { signal, timeout = 60000, method = body ? 'POST' : 'GET' } = {}) {
     const k = Key.get(); if (!k) throw new AIError('no_key');
     const ac = new AbortController(); let timedOut = false;
@@ -1971,7 +1979,7 @@ const Gemini = {
       let r;
       try {
         r = await fetch(GEM_BASE + path, { method, headers: body ? { 'Content-Type': 'application/json', 'x-goog-api-key': k } : { 'x-goog-api-key': k }, body: body ? JSON.stringify(body) : undefined, signal: ac.signal, credentials: 'omit', cache: 'no-store' });
-      } catch { throw new AIError(timedOut ? 'timeout' : ac.signal.aborted ? 'cancelled' : 'network'); }
+      } catch (e) { throw new AIError(timedOut ? 'timeout' : ac.signal.aborted ? 'cancelled' : 'network', String((e && e.message) || '').slice(0, 120)); }
       let data = null;
       try { data = await r.json(); } catch { if (ac.signal.aborted) throw new AIError(timedOut ? 'timeout' : 'cancelled'); }
       if (!r.ok) throw this.errOf(r.status, data);
@@ -1979,20 +1987,22 @@ const Gemini = {
     } finally { clearTimeout(t); this.live.delete(ac); if (signal) signal.removeEventListener('abort', onAbort); }
   },
   errOf(status, data) {
-    const e = (data && data.error) || {}, msg = String(e.message || ''), all = msg + ' ' + JSON.stringify(e.details || '') + ' ' + String(e.status || '');
+    const d = Array.isArray(data) ? data[0] : data; // the Interactions API wraps its errors in an array
+    const e = (d && d.error) || {}, msg = String(e.message || ''), all = msg + ' ' + JSON.stringify(e.details || '') + ' ' + String(e.status || '');
     let code = 'http';
-    if ((status === 400 && /API_KEY_INVALID|API key not valid|API_KEY/i.test(all)) || status === 401) code = 'bad_key';
-    else if (status === 403) code = /referer|referrer/i.test(all) ? 'referrer' : /SERVICE_DISABLED|has not been used|is disabled|not enabled/i.test(all) ? 'disabled' : /location|region|country/i.test(all) ? 'region' : 'forbidden';
+    if (/API_KEY_EXPIRED|key expired/i.test(all)) code = 'key_expired';
+    else if ((status === 400 && /API_KEY_INVALID|API key not valid|API_KEY/i.test(all)) || status === 401) code = 'bad_key';
+    else if (status === 403) code = /referer|referrer/i.test(all) ? 'referrer' : /API_KEY_SERVICE_BLOCKED|are blocked/i.test(all) ? 'api_blocked' : /SERVICE_DISABLED|has not been used|is disabled|not enabled/i.test(all) ? 'disabled' : /location|region|country/i.test(all) ? 'region' : 'forbidden';
     else if (status === 404) code = 'no_model';
     else if (status === 429) code = 'quota';
-    else if (status === 413 || (status === 400 && /too large|exceeds|size limit|payload/i.test(msg))) code = 'too_large';
+    else if (status === 413 || (status === 400 && /too large|exceeds the maximum|size limit|payload size/i.test(msg))) code = 'too_large';
+    else if (status === 400 && /billing|free tier/i.test(msg)) code = 'billing';
     else if (status === 400 && /location|region|not supported in your|country/i.test(msg)) code = 'region';
-    else if (status === 400 && /thinking/i.test(msg)) code = 'thinking';
     else if (status === 400) code = 'bad_request';
     else if (status >= 500) code = 'server';
     return new AIError(code, msg.slice(0, 300), status);
   },
-  async retry(fn, signal) { try { return await fn(); } catch (e) { if (e.code !== 'server') throw e; await wait(1200, signal); return fn(); } },
+  async retry(fn, signal) { try { return await fn(); } catch (e) { if (e.code !== 'server' && e.code !== 'network') throw e; await wait(e.code === 'network' ? 800 : 1500, signal); return fn(); } },
   abortAll() { this.live.forEach(ac => { try { ac.abort(); } catch {} }); this.live.clear(); },
 
   /* ---- models ---- */
@@ -2013,53 +2023,61 @@ const Gemini = {
     if (Prefs.gModel && Prefs.gModel !== 'auto') return Prefs.gModel;
     const ids = this.knownIds();
     if (!ids.length || ids.includes('gemini-flash-latest')) return 'gemini-flash-latest';
-    const c = this.textModels().filter(id => /flash/.test(id) && !/lite/.test(id)).sort((a, b) => verOf(b) - verOf(a) || (/preview|exp/.test(a) - /preview|exp/.test(b)));
-    return c[0] || 'gemini-flash-latest';
+    return this.textModels().filter(id => /flash/.test(id) && !/lite/.test(id)).sort(byVer)[0] || 'gemini-flash-latest';
+  },
+  /* the chosen model first, then other models that may still answer (each has its own free quota) */
+  textCandidates() {
+    const ids = this.knownIds(), first = this.textModel();
+    if (!ids.length) return [...new Set([first, ...GEM_TEXT_FALLBACK])].slice(0, 4);
+    const tm = this.textModels(), flash = tm.filter(id => /flash/.test(id) && !/lite/.test(id)).sort(byVer), lite = tm.filter(id => /flash-lite/.test(id)).sort(byVer);
+    return [...new Set([first, 'gemini-flash-latest', ...flash, 'gemini-flash-lite-latest', ...lite].filter(id => id === first || ids.includes(id)))].slice(0, 4);
   },
   ttsModel() {
     if (Prefs.gTtsModel && Prefs.gTtsModel !== 'auto') return Prefs.gTtsModel;
-    const ids = this.knownIds().filter(id => /tts/.test(id) && !/lite/.test(id)).sort((a, b) => verOf(b) - verOf(a) || (/preview/.test(a) - /preview/.test(b)));
+    const ids = this.knownIds().filter(id => /tts/.test(id) && !/lite/.test(id)).sort(byVer);
     return ids[0] || GEM_TTS_MODELS[0][0];
   },
+  ttsCandidates() { const ids = this.ttsModels(); return [...new Set([this.ttsModel(), ...ids.filter(id => /lite/.test(id)), ...ids])].slice(0, 2); },
 
-  /* ---- text / JSON ---- */
-  partsFor(prompt, audios) { const p = [{ type: 'text', text: prompt }]; audios.forEach(a => p.push({ type: 'audio', mime_type: 'audio/wav', data: a })); return p; },
+  /* ---- text / JSON (generateContent) ---- */
   textOf(d) {
-    if (!d) return '';
-    if (typeof d.output_text === 'string' && d.output_text) return d.output_text;
-    const texts = [], take = arr => (arr || []).forEach(c => { if (c && c.type === 'text' && typeof c.text === 'string') texts.push(c.text); });
-    if (Array.isArray(d.steps)) d.steps.forEach(s => { if (s && (s.type === 'model_output' || !s.type)) take(s.content); });
-    if (!texts.length && Array.isArray(d.outputs)) take(d.outputs);
-    if (!texts.length && Array.isArray(d.candidates)) ((d.candidates[0] || {}).content || {}).parts?.forEach(p => { if (p && typeof p.text === 'string' && !p.thought) texts.push(p.text); });
-    return texts.join('').trim();
+    const parts = ((((d && d.candidates) || [])[0] || {}).content || {}).parts || [];
+    return parts.filter(p => p && typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
   },
-  async interact(model, { system, prompt, audios = [], schema, fast, signal }) {
-    const body = { model, input: audios.length ? this.partsFor(prompt, audios) : prompt, store: false };
-    if (system) body.system_instruction = system;
-    if (schema) body.response_format = { type: 'text', mime_type: 'application/json', schema: apiSchema(schema) };
-    if (fast && !this.noThink) body.generation_config = { thinking_level: 'low' };
-    try { return await this.retry(() => this.req('/interactions', body, { signal, timeout: audios.length ? 120000 : 90000 }), signal); }
-    catch (e) { if (e.code === 'thinking' && !this.noThink) { this.noThink = true; delete body.generation_config; return this.retry(() => this.req('/interactions', body, { signal }), signal); } throw e; }
-  },
-  async legacy(model, { system, prompt, audios = [], schema, signal }) { // generateContent: legacy but still supported
-    const parts = [{ text: prompt }, ...audios.map(a => ({ inlineData: { mimeType: 'audio/wav', data: a } }))];
-    const body = { contents: [{ role: 'user', parts }] };
+  thinkFor(model) { const v = verOf(model); return v && v < 3 ? null : { thinkingLevel: 'low' }; }, // Gemini 3+ and the -latest aliases
+  async gen(model, opts) {
+    const { system, prompt, audios = [], schema, signal, plain } = opts;
+    const cp = this.caps[model] || (this.caps[model] = {});
+    const body = { contents: [{ role: 'user', parts: [{ text: prompt }, ...audios.map(a => ({ inlineData: { mimeType: 'audio/wav', data: a } }))] }] };
     if (system) body.systemInstruction = { parts: [{ text: system }] };
-    if (schema) body.generationConfig = { responseMimeType: 'application/json' };
-    return this.retry(() => this.req(`/models/${encodeURIComponent(model)}:generateContent`, body, { signal, timeout: 120000 }), signal);
+    const gc = {}, think = plain || cp.noThink ? null : this.thinkFor(model);
+    if (schema) { gc.responseMimeType = 'application/json'; if (!plain && !cp.noSchema) gc.responseJsonSchema = apiSchema(schema); }
+    if (think) gc.thinkingConfig = think;
+    if (Object.keys(gc).length) body.generationConfig = gc;
+    let d;
+    try { d = await this.retry(() => this.req(`/models/${encodeURIComponent(model)}:generateContent`, body, { signal, timeout: audios.length ? 120000 : 90000 }), signal); }
+    catch (e) {
+      // a model that refuses an optional setting is asked again without it (the prompt still carries the JSON shape)
+      if (e.code !== 'bad_request' || plain || (!gc.thinkingConfig && !gc.responseJsonSchema)) throw e;
+      // each setting can be dropped only once, so this asks at most three more times
+      const why = e.detail || ''; let dropped = false;
+      if (/thinking/i.test(why) && gc.thinkingConfig) { cp.noThink = true; dropped = true; }
+      else if (/schema/i.test(why) && gc.responseJsonSchema) { cp.noSchema = true; dropped = true; }
+      return this.gen(model, Object.assign({}, opts, { plain: !dropped }));
+    }
+    const out = this.textOf(d);
+    if (!out) {
+      const c = (d.candidates || [])[0] || {}, why = String(c.finishReason || (d.promptFeedback || {}).blockReason || '');
+      throw new AIError(/SAFETY|BLOCK|PROHIBITED|SPII|RECITATION/.test(why) ? 'blocked' : 'empty', why);
+    }
+    this.lastModel = model;
+    return out;
   },
   async text(opts) {
-    const tried = new Set(); let last = null;
-    for (const model of [this.textModel(), ...GEM_TEXT_FALLBACK]) {
-      if (tried.has(model)) continue; tried.add(model);
-      try {
-        let out = '';
-        try { out = this.textOf(await this.interact(model, opts)); }
-        catch (e) { if (!['no_model', 'bad_request', 'http'].includes(e.code)) throw e; last = e; }
-        if (!out) out = this.textOf(await this.legacy(model, opts));
-        if (!out) throw new AIError('empty');
-        return out;
-      } catch (e) { last = e; if (e.code !== 'no_model') throw e; }
+    let last = null, bad = 0;
+    for (const model of this.textCandidates()) {
+      try { return await this.gen(model, opts); }
+      catch (e) { last = e; if (!AI_SWITCH.includes(e.code) || (e.code === 'bad_request' && ++bad > 1)) throw e; }
     }
     throw last || new AIError('empty');
   },
@@ -2076,28 +2094,40 @@ const Gemini = {
     const tags = /gemini-(3\.[89]|[4-9])/.test(model); // Gemini 3.8+ TTS reads angle-bracket vocal tags
     return String(raw).replace(/[<>]/g, ' ').replace(/\s*\|\|\s*/g, tags ? ' <short pause> ' : '، ').replace(/\s*\|\s*/g, '، ').replace(/[\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1800);
   },
-  async tts(raw, { voice, style, slow, signal } = {}) {
-    const model = this.ttsModel(), v = voice || Prefs.gVoice || 'Charon';
-    const text = this.speakText(raw, model);
-    if (!text) throw new AIError('empty');
-    const st = [TTS_STYLES[style] ? TTS_STYLES[style][1] : TTS_STYLES.calm[1], slow ? 'Speak slowly.' : ''].join(' ').trim();
-    let a = null;
-    try {
-      const d = await this.retry(() => this.req('/interactions', { model, input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style: st }] }] }], response_format: { type: 'audio' }, generation_config: { speech_config: [{ voice: v }] }, store: false }, { signal, timeout: 120000 }), signal);
-      a = this.audioOf(d);
-    } catch (e) { if (!['no_model', 'bad_request', 'http'].includes(e.code)) throw e; }
-    if (!a) {
-      const d = await this.retry(() => this.req(`/models/${encodeURIComponent(model)}:generateContent`, { contents: [{ parts: [{ text: text.replace(/<short pause>/g, '،') }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v } } } } }, { signal, timeout: 120000 }), signal);
-      a = this.audioOf(d);
+  async ttsOnce(model, text, voice, style, signal) {
+    let a = null, last = null;
+    if (!this.noInteract) {
+      try { a = this.audioOf(await this.req('/interactions', { model, input: [{ type: 'user_input', content: [{ type: 'text', text, annotations: [{ type: 'speech_metadata', style }] }] }], response_format: { type: 'audio' }, generation_config: { speech_config: [{ voice }] }, store: false }, { signal, timeout: 60000 })); }
+      catch (e) { if (AI_STOP.includes(e.code)) throw e; last = e; }
+      if (!a && (!last || last.code !== 'server')) this.noInteract = true; // use generateContent for the rest of this session
     }
+    if (!a) a = this.audioOf(await this.retry(() => this.req(`/models/${encodeURIComponent(model)}:generateContent`, { contents: [{ role: 'user', parts: [{ text: text.replace(/\s*<short pause>\s*/g, '، ') }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } }, { signal, timeout: 120000 }), signal));
     if (!a) throw new AIError('empty');
-    const bytes = b64ToBytes(a.data);
-    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return new Blob([bytes], { type: 'audio/wav' }); // already WAV (RIFF)
-    return pcm16ToWav(bytes, +((a.mime.match(/rate=(\d+)/) || [])[1]) || 24000);
+    return a;
   },
+  async tts(raw, { voice, style, slow, signal } = {}) {
+    const v = voice || Prefs.gVoice || 'Charon';
+    const st = [TTS_STYLES[style] ? TTS_STYLES[style][1] : TTS_STYLES.calm[1], slow ? 'Speak slowly.' : ''].join(' ').trim();
+    let last = null;
+    for (const model of this.ttsCandidates()) {
+      const text = this.speakText(raw, model);
+      if (!text) throw new AIError('empty');
+      try {
+        const a = await this.ttsOnce(model, text, v, st, signal);
+        const bytes = b64ToBytes(a.data);
+        if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return new Blob([bytes], { type: 'audio/wav' }); // already WAV (RIFF)
+        return pcm16ToWav(bytes, +((a.mime.match(/rate=(\d+)/) || [])[1]) || 24000);
+      } catch (e) { last = e; if (!AI_SWITCH.includes(e.code)) throw e; }
+    }
+    throw last || new AIError('empty');
+  },
+  /* the settings test: is the key accepted, and does the coach really answer? */
   async test(signal) {
     const ms = await this.listModels(signal);
-    return { n: ms.length, text: this.textModel(), tts: this.ttsModel() };
+    let reply = '', err = null;
+    try { reply = await this.text({ prompt: 'هذا اختبار اتصال. أجب بكلمة واحدة فقط: جاهز', signal }); }
+    catch (e) { if (e.code === 'cancelled') throw e; err = e; }
+    return { n: ms.length, text: this.lastModel || this.textModel(), tts: this.ttsModel(), reply: reply.replace(/\s+/g, ' ').slice(0, 40), err };
   }
 };
 
@@ -2135,9 +2165,11 @@ const AI = {
       const audios = [];
       for (const a of audio) { try { const wav = await toWav16k(a.blob || a, a.from || 0, a.to == null ? null : a.to, 90); audios.push(await blobToB64(wav)); } catch {} }
       const note = audio.length && !audios.length ? '\n(تعذّر إرفاق التسجيل؛ اعتمد على النص والقياسات.)' : '';
+      // the shape also goes in the prompt, so the answer keeps its keys even on a model that refuses the schema setting
+      const shape = schema ? '\n\nأعد كائن JSON صالحًا فقط بهذا الشكل، والقيم بالعربية:\n' + skeleton(schema) : '';
       let tries = schema ? 2 : 1, last = null;
       while (tries--) {
-        const txt = await Gemini.text({ system, prompt: prompt + note, audios, schema, fast, signal });
+        const txt = await Gemini.text({ system, prompt: prompt + note + shape, audios, schema, fast, signal });
         if (!schema) { if (onText) onText(txt); return txt; }
         const v = parseLoose(txt); if (v) return shapeTo(schema, v);
         last = new AIError('invalid_json');
@@ -2176,27 +2208,36 @@ const AI = {
   errText(e) {
     if (!e) return '';
     if (e.claude) return claudeErr(e.code);
-    return ({
+    const msg = ({
       no_key: 'أضف مفتاح Gemini من الإعدادات أولًا.',
       no_ai: 'المدرّب الذكي غير مفعّل بعد. أضف مفتاح Gemini من الإعدادات (دقيقة واحدة).',
       bad_key: 'المفتاح غير صحيح. انسخه من Google AI Studio كما هو، ثم الصقه من جديد.',
+      key_expired: 'انتهت صلاحية هذا المفتاح. أنشئ مفتاحًا جديدًا من Google AI Studio ثم الصقه هنا.',
       referrer: 'المفتاح مقيّد بمواقع لا تشمل عنوان هذا التطبيق. أضف عنوانه في قيود المفتاح.',
+      api_blocked: 'المفتاح مقيّد بواجهات لا تشمل Gemini. افتح قيود المفتاح وأضف Generative Language API.',
       disabled: 'واجهة Gemini غير مفعّلة في مشروع هذا المفتاح. فعّل Generative Language API ثم أعد المحاولة.',
-      forbidden: 'لا يملك هذا المفتاح صلاحية هذا الطلب.',
+      forbidden: 'لا يملك هذا المفتاح صلاحية استعمال هذا النموذج. اختر «تلقائي» من الإعدادات.',
       region: 'خدمة Gemini غير متاحة من منطقتك حاليًا.',
+      billing: 'الاستعمال المجاني لـ Gemini غير متاح لهذا المفتاح أو من منطقتك. فعّل الفوترة في Google AI Studio أو جرّب مفتاحًا آخر.',
       no_model: 'النموذج المختار غير متاح لهذا المفتاح. اختر «تلقائي» من الإعدادات.',
-      quota: 'تجاوزت الحد المسموح مؤقتًا. انتظر دقيقة ثم أعد المحاولة.',
+      quota: 'بلغت حد الاستعمال المجاني الآن. انتظر دقيقة ثم أعد المحاولة، وإن كان الحد اليومي فجرّب غدًا.',
       too_large: 'التسجيل طويل جدًا للإرسال. سجّل مقطعًا أقصر.',
       bad_request: 'رفضت الخدمة الطلب. أعد المحاولة أو اختر نموذجًا آخر من الإعدادات.',
-      thinking: 'رفضت الخدمة إعدادات الطلب. أعد المحاولة.',
+      blocked: 'امتنعت الخدمة عن الرد على هذا المحتوى. غيّر الصياغة ثم أعد المحاولة.',
       server: 'خوادم Gemini مشغولة الآن. أعد المحاولة بعد قليل.',
-      network: 'تعذّر الاتصال بخدمة Gemini. تأكد من الإنترنت.',
+      http: 'تعذّر الوصول إلى خدمة Gemini الآن. أعد المحاولة بعد قليل.',
+      network: 'تعذّر الاتصال بخدمة Gemini. تأكد من الإنترنت، وإن كان لديك مانع إعلانات أو VPN فجرّب إيقافه.',
       timeout: 'تأخّر الرد كثيرًا. أعد المحاولة.',
       cancelled: 'أُوقف الطلب.',
       empty: 'وصل رد فارغ. أعد المحاولة بصياغة أخرى.',
       invalid_json: 'وصل رد غير مكتمل. أعد المحاولة.'
     })[e.code] || 'تعذّر الوصول إلى المدرّب الذكي الآن. أعد المحاولة.';
-  }
+    // a short code at the end, so a screenshot is enough to tell what went wrong
+    const tag = e.status ? 'HTTP ' + e.status : e.code ? (['cancelled', 'no_key', 'no_ai'].includes(e.code) ? '' : e.code) : String(e.message || e).slice(0, 60);
+    return tag ? `${msg} ⁦(${tag})⁩` : msg;
+  },
+  /* Google's own wording of an error, for the settings test */
+  errDetail(e) { return e && !e.claude && e.detail ? String(e.detail).slice(0, 220) : ''; }
 };
 
 /* ================= coaching prompts and output schemas =================
@@ -2462,7 +2503,7 @@ function buildShell() {
   rail.replaceChildren(
     h('div.brand', null, logoSvg(38), h('div', null, h('b', { text: 'فصاحة' }), h('small', { text: 'مدرّبك في الإلقاء والحديث' }))),
     ...NAV.map(n => navLink(n, 'rail')), h('hr'), ...MORE.map(n => navLink(n, 'rail')),
-    h('div.foot', null, h('span', { id: 'railAi' }), h('span', { text: 'نسخة ٤ · يحفظ تقدّمك تلقائيًا' }))
+    h('div.foot', null, h('span', { id: 'railAi' }), h('span', { text: 'نسخة ٤٫١ · يحفظ تقدّمك تلقائيًا' }))
   );
   $('#backBtn').replaceChildren(icon('back')); $('#backBtn').onclick = goBack;
   $('#moreBtn').replaceChildren(icon('more')); $('#moreBtn').onclick = openMore;
@@ -3782,11 +3823,12 @@ screen('prefs', {
         return;
       }
       const has = !!Key.get(), k = Key.get();
-      const inp = h('input', { type: 'password', 'aria-label': 'مفتاح Gemini', placeholder: 'AIza…', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', dir: 'ltr', inputmode: 'text' });
+      const inp = h('input', { type: 'password', 'aria-label': 'مفتاح Gemini', placeholder: 'AIza…', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', dir: 'ltr', inputmode: 'text' });
       const eye = iconBtn('eye', 'أظهر المفتاح', () => { inp.type = inp.type === 'password' ? 'text' : 'password'; });
       const rem = h('input', { type: 'checkbox', checked: has ? (Key.remembered() ? true : null) : true });
       const saveB = btn('', 'key', has ? 'استبدل المفتاح وجرّبه' : 'احفظ المفتاح وجرّبه', async () => {
-        const key = inp.value.trim().replace(/\s+/g, '');
+        // copying on an Arabic keyboard can add invisible direction marks or quotes around the key
+        const key = inp.value.replace(/[\s\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/^["'«»]+|["'«»]+$/g, '');
         if (!Key.looksValid(key)) { st.textContent = 'هذا لا يشبه مفتاح Gemini. انسخه كاملًا من Google AI Studio.'; st.classList.add('err'); return; }
         Key.set(key, rem.checked); inp.value = ''; await testKey();
       });
@@ -3795,27 +3837,36 @@ screen('prefs', {
       aiBox.append(h('div.card.stack', null,
         h('div.between.row', null, h('b', { text: 'مفتاح Gemini الخاص بك' }), aiChip(true)),
         has ? h('p.keyinfo', null, icon('key'), h('span', { dir: 'ltr', text: '••••••••' + k.slice(-4) }), h('span.note', { text: Key.remembered() ? 'محفوظ على هذا الجهاز' : 'لهذه الجلسة فقط' })) : null,
-        h('ol.howto', null, h('li', null, 'افتح ', h('a.link', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener noreferrer' }, 'Google AI Studio'), ' وسجّل الدخول بحساب Google.'), h('li', { text: 'اضغط «Create API key» ثم انسخ المفتاح.' }), h('li', { text: 'الصقه هنا واضغط «احفظ وجرّب». الاستعمال المجاني يكفي للتدريب اليومي في حدوده.' })),
+        h('ol.howto', null, h('li', null, 'افتح ', h('a.link', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener noreferrer' }, 'Google AI Studio'), ' وسجّل الدخول بحساب Google.'), h('li', { text: 'اضغط «Create API key» ثم انسخ المفتاح.' }), h('li', { text: 'الصقه هنا واضغط «احفظ وجرّب». الاستعمال المجاني يكفي للتدريب اليومي في حدوده.' }),
+          h('li', { text: 'على آيباد: إن ثبّتّ التطبيق على الشاشة الرئيسية فأضف المفتاح من داخل التطبيق المثبّت نفسه، فهو لا يشارك Safari بياناته.' })),
         h('span.lbl', { text: 'الصق المفتاح هنا (يبدأ عادةً بـ AIza)' }), h('div.keyrow', null, inp, eye), h('label.toggle', null, rem, 'احفظه على هذا الجهاز (وإلا يُنسى عند إغلاق التطبيق)'),
         h('div.row', null, saveB, has ? testB : null, has ? delB : null), st,
         h('details.more', null, h('summary', { text: 'الأمان والخصوصية' }), h('ul.howto', null,
           h('li', { text: 'يبقى المفتاح على جهازك فقط، ويُرسل مباشرة إلى خوادم Google، ولا يدخل في النسخ الاحتياطية.' }),
-          h('li', { text: 'ما تسجّله وترسله للمدرّب يذهب إلى Google Gemini للتحليل، والطلبات تُرسل بخيار عدم حفظ المحادثة. لكن في الاستعمال المجاني قد تستعمل Google المحتوى لتحسين خدماتها وقد يطّلع عليه مراجعون، فلا ترسل معلومات حساسة. في الخطة المدفوعة لا يُستعمل لذلك.' }),
+          h('li', { text: 'ما تسجّله وترسله للمدرّب يذهب إلى Google Gemini للتحليل. في الاستعمال المجاني قد تستعمل Google المحتوى لتحسين خدماتها وقد يطّلع عليه مراجعون، فلا ترسل معلومات حساسة. في الخطة المدفوعة لا يُستعمل لذلك.' }),
           h('li', { text: 'للأمان: من Google Cloud Console ← Credentials افتح المفتاح، وقيّده بموقع هذا التطبيق (Websites)، وبواجهة Generative Language API فقط.' }),
           h('li', { text: 'إن شككت أن مفتاحك انكشف، احذفه من AI Studio وأنشئ غيره.' })))));
       if (has) aiBox.append(modelsCard());
     }
     async function testKey() {
       if (ctl) ctl.abort(); ctl = new AbortController();
-      st.classList.remove('err'); st.replaceChildren(h('span.spin'), ' يتصل بـ Gemini...');
-      try { const r = await Gemini.test(ctl.signal); st.textContent = `متصل ✓ · ${nf(r.n)} نموذجًا متاحًا · نموذج المدرّب: ${r.text} · نموذج الصوت: ${r.tts}`; Bus.emit('ai'); drawAiKeepStatus(); }
-      catch (e) {
-        st.textContent = AI.errText(e); st.classList.add('err');
+      st.classList.remove('err'); st.replaceChildren(h('span.spin'), ' يتصل بـ Gemini ويطلب ردًّا قصيرًا...');
+      const detail = e => { const d = AI.errDetail(e); return d ? h('code.errdetail', { dir: 'ltr', text: d }) : null; };
+      try {
+        const r = await Gemini.test(ctl.signal);
+        if (r.err) { // the key is fine, but generating failed: show exactly why
+          st.replaceChildren(...[h('span', { text: `المفتاح مقبول ✓ (${nf(r.n)} ${r.n >= 3 && r.n <= 10 ? 'نماذج' : 'نموذجًا'})، لكن المدرّب لم يردّ: ${AI.errText(r.err)}` }), detail(r.err)].filter(Boolean));
+          st.classList.add('err');
+        } else st.textContent = `يعمل ✓ · ردّ المدرّب: «${r.reply || '...'}» · النموذج: ${r.text} · الصوت: ${r.tts}`;
+        Bus.emit('ai'); drawAiKeepStatus();
+      } catch (e) {
+        if (e.code === 'cancelled') return;
+        st.replaceChildren(...[h('span', { text: AI.errText(e) }), detail(e)].filter(Boolean)); st.classList.add('err');
         // a key Google rejects outright is never kept, so the app does not act as if the coach were on
-        if (e.code === 'bad_key') { Key.clear(); store.del('fasaha.gmodels'); Gemini.models = null; drawAiKeepStatus(); }
+        if (e.code === 'bad_key' || e.code === 'key_expired') { Key.clear(); store.del('fasaha.gmodels'); Gemini.models = null; drawAiKeepStatus(); }
       }
     }
-    function drawAiKeepStatus() { const t = st.textContent, c = st.className; drawAi(); st.textContent = t; st.className = c; }
+    function drawAiKeepStatus() { const kids = [...st.childNodes], c = st.className; drawAi(); st.replaceChildren(...kids); st.className = c; }
     function modelsCard() {
       const opt = (list, cur) => [h('option', { value: 'auto', selected: cur === 'auto' ? true : null }, 'تلقائي (الأحدث المناسب)'), ...list.map(id => h('option', { value: id, selected: id === cur ? true : null }, id))];
       const tm = h('select', { 'aria-label': 'نموذج المدرّب', onchange: e => { Prefs.gModel = e.target.value; savePrefs(); } }, ...opt(Gemini.textModels(), Prefs.gModel));
