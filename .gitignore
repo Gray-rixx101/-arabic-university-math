@@ -1,0 +1,14 @@
+# build outputs of v4/build.py (regenerate with: python3 v4/build.py)
+/fasaha.html
+/fasaha-app.html
+/fasaha-pwa.zip
+/site/fasaha/index.html
+/site/fasaha/sw.js
+/site/fasaha/manifest.webmanifest
+node_modules/
+.DS_Store
+# Xcode
+ios/build/
+ios/DerivedData/
+*.xcuserstate
+xcuserdata/

@@ -1,0 +1,57 @@
+
+/* ---------- v4 additions: section titles, coach chip, lab, talk, settings ---------- */
+h2.sec{font-family:var(--f-display);font-size:1.4rem;color:var(--fg);margin-top:var(--s2)}
+.aistat.pill{min-height:44px;padding:6px 14px;border-radius:999px;background:var(--sunk);color:var(--fg);text-decoration:none;font-weight:500;transition:background var(--dur-1)}
+a.aistat.pill:hover{background:var(--ink-soft)}
+.aistat.pill.on{background:var(--ink-soft);color:var(--ink)}
+.aistat.pill svg.i{width:18px;height:18px;color:var(--gold-ink)}
+.aistat.pill.on svg.i{color:var(--ink)}
+.nomic{flex-direction:row;align-items:flex-start;gap:12px}
+.nomic>svg.i{color:var(--gold-ink);margin-top:4px}
+.nomic p{color:var(--fg);margin-top:2px}
+.howto{margin:0;padding-inline-start:22px;display:flex;flex-direction:column;gap:6px}
+.howto li::marker{color:var(--gold)}
+details.more .howto{margin-top:6px}
+.chip,.phr,.seg button,.ratesel button{min-height:44px}
+.phr{height:auto;padding:4px 12px}
+.phr small{font-weight:500;font-size:.74rem;opacity:.8}
+.labsrc{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+@media (max-width:900px){.labsrc{grid-template-columns:1fr}}
+.labsrc h3,.card>h3{font-family:var(--f-display);font-size:1.3rem;color:var(--ink)}
+.ovwrap .overview{height:56px}
+.labcard{gap:var(--s3)}
+.talkbar{display:flex;gap:8px}
+.talkbar input{flex:1;min-width:0}
+.talkmic.on{background:var(--rec);border-color:var(--rec);color:#fff;animation:pulse 1.2s ease-in-out infinite}
+.scenic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:var(--gold-soft);color:var(--gold-ink)}
+.report h3{font-family:var(--f-display);font-size:1.45rem;color:var(--ink)}
+.trend .spark{display:block}
+.trend .spark svg{height:56px}
+.legendrow{gap:6px}
+.legendrow i{width:14px;height:14px;border-radius:4px;display:inline-block;background:var(--sunk)}
+.legendrow i.l1{background:color-mix(in srgb,var(--ink) 30%,var(--sunk))}
+.legendrow i.l2{background:color-mix(in srgb,var(--ink) 60%,var(--sunk))}
+.legendrow i.l3{background:var(--ink)}
+.ver p{font-family:var(--f-text);font-size:1.22rem;line-height:2}
+.keyinfo{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.keyinfo svg.i{color:var(--gold-ink)}
+.lbl.row{display:flex}
+.bub .row{margin-top:2px}
+.ref p{margin-top:4px}
+.tag svg.i{width:16px;height:16px}
+.excard .tag{display:inline-flex;align-items:center;gap:6px}
+.list .rowlink .bar{margin-top:6px}
+.stepnav .btn{min-width:110px}
+.exhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+input[type=range]{accent-color:var(--ink);min-height:32px}
+input[type=checkbox]{accent-color:var(--ink);width:20px;height:20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+/* large titles, list cards, sticky step bar, heatmap, text + mic rows */
+.appbar .ttl{transition:opacity var(--dur-2) var(--ease-out),transform var(--dur-2) var(--ease-out)}
+.appbar.big:not(.tshow) .ttl{opacity:0;transform:translateY(6px)}
+.lvname small{display:block;margin-inline-start:0;margin-top:2px;line-height:1.5}
+.stepnav{background:color-mix(in srgb,var(--surface) 97%,transparent)}
+.heat{grid-template-columns:repeat(14,minmax(0,34px));justify-content:start}
+.tarow{flex-wrap:nowrap;align-items:flex-start}
+.tarow textarea{flex:1;min-width:0}
+.errdetail{display:block;margin-top:6px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);word-break:break-word;-webkit-user-select:text;user-select:text}
